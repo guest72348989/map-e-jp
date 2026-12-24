@@ -1,0 +1,84 @@
+#!/bin/sh
+# map-e-jp-ctl - CLI control helper for map-e-jp interfaces.
+# Usage:
+#   map-e-jp-ctl status [iface] [--json]
+#   map-e-jp-ctl check <iface> [--reason <refresh|prefix_change|manual>]
+#   map-e-jp-ctl refresh <iface>
+#   map-e-jp-ctl check-all
+
+set -eu
+
+CALC="/usr/libexec/map-e-jp/calc.uc"
+
+extract_action() {
+	/usr/bin/ucode -e '
+		import { stdin } from "fs";
+		let raw = stdin.read("all");
+		try {
+			let o = json(raw);
+			if (type(o) == "object" && o.action)
+				print(o.action);
+		} catch (e) {}
+	'
+}
+
+run_check() {
+	local iface="$1"
+	shift || true
+	local out action
+
+	out="$(/usr/bin/ucode "$CALC" check "$iface" "$@" 2>/dev/null || true)"
+	action="$(printf '%s' "$out" | extract_action)"
+
+	case "$action" in
+		reload)
+			logger -t "map-e-jp[$iface]" -p daemon.info "parameters changed; reloading interface"
+			ifup "$iface" >/dev/null 2>&1 || true
+			;;
+		teardown)
+			logger -t "map-e-jp[$iface]" -p daemon.warning "invalid/changed prefix or no matching rule; bringing interface down"
+			ifdown "$iface" >/dev/null 2>&1 || true
+			;;
+		noop|keep)
+			;;
+	esac
+	[ -n "$out" ] && printf '%s\n' "$out"
+}
+
+check_all() {
+	. /lib/functions.sh
+	_check_one() {
+		local cfg="$1" proto=""
+		config_get proto "$cfg" proto
+		[ "$proto" = "map_e_jp" ] || return 0
+		run_check "$cfg" --reason refresh >/dev/null 2>&1 || true
+	}
+	config_load network
+	config_foreach _check_one interface
+}
+
+cmd="${1:-status}"
+shift || true
+
+case "$cmd" in
+	status)
+		exec /usr/bin/ucode "$CALC" status "$@"
+		;;
+	check)
+		[ $# -ge 1 ] || { echo "Usage: map-e-jp-ctl check <iface> [--reason <reason>]" >&2; exit 2; }
+		run_check "$@"
+		;;
+	refresh)
+		[ $# -ge 1 ] || { echo "Usage: map-e-jp-ctl refresh <iface>" >&2; exit 2; }
+		iface="$1"
+		shift
+		run_check "$iface" --reason refresh "$@"
+		;;
+	check-all)
+		check_all
+		;;
+	*)
+		echo "Usage: map-e-jp-ctl <status|check|refresh|check-all> ..." >&2
+		exit 2
+		;;
+esac

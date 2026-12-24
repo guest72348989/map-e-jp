@@ -1,0 +1,27 @@
+#!/bin/sh /etc/rc.common
+# Prepare /var/run/map-e-jp/nft before fw4 (START=19) and run periodic refresh loop.
+
+START=18
+STOP=85
+USE_PROCD=1
+
+prepare_runtime_dirs() {
+	mkdir -p /var/run/map-e-jp/nft/chains /etc/map-e-jp
+	[ -f /var/run/map-e-jp/nft/00-empty.nft ] || \
+		echo "# map-e-jp runtime dispatch rules" > /var/run/map-e-jp/nft/00-empty.nft
+	[ -f /var/run/map-e-jp/nft/chains/00-empty.nft ] || \
+		echo "# map-e-jp runtime port-set chains" > /var/run/map-e-jp/nft/chains/00-empty.nft
+}
+
+boot() {
+	prepare_runtime_dirs
+	start
+}
+
+start_service() {
+	prepare_runtime_dirs
+	procd_open_instance
+	procd_set_param command /bin/sh /usr/libexec/map-e-jp/daemon.sh
+	procd_set_param respawn 3600 30 0
+	procd_close_instance
+}
