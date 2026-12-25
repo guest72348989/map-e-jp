@@ -123,9 +123,17 @@ for arch in x86_64 aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4; do
 	TEST_ROOT="$(mktemp -d)"
 	mkdir -p "$TEST_ROOT/etc/apk/keys" "$TEST_ROOT/lib/apk/db"
 	cp "$TMP_KEY_DIR/map-e-jp.pem" "$TEST_ROOT/etc/apk/keys/map-e-jp.pem"
+	"$APK_BIN" \
+		--root "$TEST_ROOT" \
+		--arch "$arch" \
+		--initdb \
+		--no-cache \
+		--repositories-file /dev/null \
+		add >/dev/null
 	FOUND="$("$APK_BIN" \
 		--root "$TEST_ROOT" \
 		--arch "$arch" \
+		--no-cache \
 		--repositories-file /dev/null \
 		--repository "file://$OUT_DIR/packages.adb" \
 		list --available)"
