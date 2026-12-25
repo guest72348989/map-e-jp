@@ -123,14 +123,14 @@ for arch in x86_64 aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4; do
 	TEST_ROOT="$(mktemp -d)"
 	mkdir -p "$TEST_ROOT/etc/apk/keys" "$TEST_ROOT/lib/apk/db"
 	cp "$TMP_KEY_DIR/map-e-jp.pem" "$TEST_ROOT/etc/apk/keys/map-e-jp.pem"
-	/builder/staging_dir/host/bin/fakeroot "$APK_BIN" \
+	"$APK_BIN" \
 		--root "$TEST_ROOT" \
 		--keys-dir "$TMP_KEY_DIR/verify-keys" \
 		--no-logfile \
 		--arch "$arch" \
 		--no-cache \
 		--repositories-file /dev/null \
-		add --initdb >/dev/null
+		add --initdb --usermode >/dev/null
 	FOUND="$("$APK_BIN" \
 		--root "$TEST_ROOT" \
 		--keys-dir "$TMP_KEY_DIR/verify-keys" \
