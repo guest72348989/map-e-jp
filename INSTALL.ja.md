@@ -35,7 +35,8 @@ apk update
 apk add map-e-jp
 ```
 
-以降のアップデートは `apk update && apk upgrade` で適用できます。
+以降のアップデートは`apk update && apk upgrade`で適用できます。  
+OpenWrt本体のアップグレード（Attended Sysupgrade / `owut`）手順については、[README.md のアップグレード手順](./README.md#openwrtのアップグレードattended-sysupgrade--owut)をご参照ください。
 
 - ### インストール方法B: GitHub Releasesから署名済みAPKを直接ダウンロードして導入
 
@@ -251,4 +252,49 @@ config interface 'wan6mape'
 map-e-jp-ctl status
 ping -4 -c 3 1.1.1.1
 ping -6 -c 3 2606:4700:4700::1111
+```
+
+
+# OpenWRT本体のアップデート手順（Attended Sysupgrade / `owut`）
+
+OpenWrt公式のAttended Sysupgradeサーバー（`sysupgrade.openwrt.org`）はセキュリティ上、サードパーティリポジトリを許可していません。そのため、手順AまたはBで `map-e-jp` を導入した状態でそのままAttended Sysupgradeを実行すると、`missing (map-e-jp)`エラーでイメージ生成に失敗します。
+
+ただし、通常の `sysupgrade` 時には `/etc/apk/keys/map-e-jp.pem`（`/etc/sysupgrade.conf` 登録時）、`/etc/apk/repositories.d/customfeeds.list`、`/etc/map-e-jp/`、および `/etc/config/*` が保持され、`map-e-jp` の依存パッケージ（`kmod-ip6-tunnel`、`kmod-nft-nat`、`ucode*`、`curl`、`ca-bundle`）も公式パッケージとして新ファームウェアに組み込まれており、GitHub Pagesからの`map-e-jp`再ダウンロードはIPv6から行えるため、アップグレード直後（MAP-E復旧前）でも`wan6`経由で`map-e-jp`をそのまま再導入できます。
+
+### 方法1: LuCI Attended Sysupgrade（公式 `sysupgrade.openwrt.org` 利用時）
+
+1. LuCI の **System → Attended Sysupgrade → Configuration** を開き、**Advanced Mode** を有効にして保存します。
+2. アップグレードを検索し、パッケージ一覧から **`map-e-jp`** を削除してファームウェアを生成・適用します。
+3. 再起動後、ルーターへ SSH 接続して `map-e-jp` を再インストールします（IPv6 のみで動作します）:
+   ```sh
+   apk update && apk add map-e-jp
+   /etc/init.d/network restart
+   ```
+
+### 方法2: `owut` CLI（公式 `sysupgrade.openwrt.org` 利用時）
+
+1. 事前に `owut` を最新化して `--repositories-mode disable` に対応させておきます。  
+  `disable`未対応の古い`owut`では、上記の方法1でLuCIを利用するか、ビルド時のみ `/etc/apk/repositories.d/customfeeds.list` のURL行をコメントアウトして再起動後に戻してください。
+   ```sh
+   apk update && apk upgrade owut
+   ```
+2. 外部リポジトリの送信を無効化し、`map-e-jp`を除外してアップグレードを実行します。
+   ```sh
+   owut upgrade --repositories-mode disable --remove map-e-jp
+   ```
+   *（毎回指定を省きたい場合は `uci set attendedsysupgrade.owut.repositories_mode='disable' && uci commit attendedsysupgrade` を設定できます。）*
+3. 再起動後、`map-e-jp` を再インストールします。
+   ```sh
+   apk update && apk add map-e-jp
+   /etc/init.d/network restart
+   ```
+
+### 方法3: セルフホストのASUサーバー（`openwrt/asu`）で自動組み込み
+
+GitHub Pages上の本プロジェクトのAPKフィードでは `packages.adb`とあわせてOpenWrt v2形式の`index.json`も配信しています。独自にホストする`openwrt/asu`サーバーの`asu.toml`（または`REPOSITORY_ALLOW_LIST`）に本フィードを許可登録すると、`owut upgrade`（既定の`repositories_mode = 'append'`）で`map-e-jp`をファームウェアに直接組み込んだままアップグレードできます。
+
+```toml
+repository_allow_list = [
+  "https://guest72348989.github.io/map-e-jp/",
+]
 ```

@@ -63,5 +63,6 @@ jobs:
           path: |
             ${{ runner.temp }}/apk-out/*.apk
             ${{ runner.temp }}/apk-out/packages.adb
+            ${{ runner.temp }}/apk-out/index.json
             ${{ runner.temp }}/apk-out/sha256sums
           retention-days: 7

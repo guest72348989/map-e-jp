@@ -34,7 +34,8 @@ apk update
 apk add map-e-jp
 ```
 
-Future updates can be installed via `apk update && apk upgrade`.
+Future updates can be installed via `apk update && apk upgrade`.  
+For OpenWrt firmware upgrades (Attended Sysupgrade / `owut`), see [Upgrading OpenWrt in README.en.md](./README.en.md#upgrading-openwrt-attended-sysupgrade--owut).
 
 - ### Method B: Direct Signed `.apk` Download from GitHub Releases
 
@@ -248,3 +249,49 @@ map-e-jp-ctl status
 ping -4 -c 3 1.1.1.1
 ping -6 -c 3 2606:4700:4700::1111
 ```
+
+
+# Instructions for Upgrading OpenWrt Itself (Attended Sysupgrade / `owut`)
+
+The public OpenWrt Attended Sysupgrade server (`sysupgrade.openwrt.org`) does not allow third-party repositories (`repository_allow_list: []`). If `map-e-jp` was installed via APK (Method A or B), running Attended Sysupgrade directly against the public server will fail with `missing (map-e-jp)`.
+
+During a `sysupgrade`, OpenWrt already preserves `/etc/apk/keys/map-e-jp.pem` (when added to `/etc/sysupgrade.conf`), `/etc/apk/repositories.d/customfeeds.list`, `/etc/map-e-jp/`, and `/etc/config/*`. All of `map-e-jp`'s dependencies (`kmod-ip6-tunnel`, `kmod-nft-nat`, `ucode*`, `curl`, `ca-bundle`) are official packages and remain baked into the upgraded image. Because GitHub Pages supports IPv6, `map-e-jp` can be reinstalled immediately over `wan6` after reboot, even before MAP-E (IPv4) comes back up.
+
+### Workflow 1: LuCI Attended Sysupgrade (with `sysupgrade.openwrt.org`)
+
+1. In LuCI, open **System → Attended Sysupgrade → Configuration**, enable **Advanced Mode**, and save.
+2. Search for the firmware upgrade, remove **`map-e-jp`** from the package list, and build & flash the image.
+3. After the router reboots, SSH in and reinstall `map-e-jp` (works over IPv6):
+   ```sh
+   apk update && apk add map-e-jp
+   /etc/init.d/network restart
+   ```
+
+### Workflow 2: `owut` CLI (with `sysupgrade.openwrt.org`)
+
+1. Ensure `owut` is up to date so `--repositories-mode disable` is supported (on older `owut` versions without `disable`, either use LuCI Workflow 1 above or temporarily comment out the feed URL in `/etc/apk/repositories.d/customfeeds.list` during the upgrade and restore it after reboot):
+   ```sh
+   apk update && apk upgrade owut
+   ```
+2. Run the upgrade with external repository forwarding disabled and `map-e-jp` excluded:
+   ```sh
+   owut upgrade --repositories-mode disable --remove map-e-jp
+   ```
+   *(You can also persist the mode via `uci set attendedsysupgrade.owut.repositories_mode='disable' && uci commit attendedsysupgrade`.)*
+3. After reboot, reinstall `map-e-jp`:
+   ```sh
+   apk update && apk add map-e-jp
+   /etc/init.d/network restart
+   ```
+
+### Workflow 3: Self-Hosted ASU Server (`openwrt/asu`) with `map-e-jp` Baked In
+
+The GitHub Pages APK feed publishes both `packages.adb` and an OpenWrt v2 `index.json`. If you run your own `openwrt/asu` server, allowlist the feed prefix in `asu.toml` (or `REPOSITORY_ALLOW_LIST`):
+
+```toml
+repository_allow_list = [
+  "https://guest72348989.github.io/map-e-jp/",
+]
+```
+
+With `attendedsysupgrade.server.url` pointed to your private ASU server and the default `repositories_mode = 'append'`, `owut upgrade` will automatically bake `map-e-jp` into the generated firmware image.

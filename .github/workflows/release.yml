@@ -267,6 +267,7 @@ jobs:
           gh release create "${TAG}" \
             "${APK_FILE}" \
             "${OUT_DIR}/packages.adb" \
+            "${OUT_DIR}/index.json" \
             "${OUT_DIR}/sha256sums" \
             keys/map-e-jp.pem \
             --title "map-e-jp ${TAG}" \
@@ -293,7 +294,7 @@ jobs:
 
           mkdir -p "${SITE_DIR}/${FEED_SERIES}"
           cp keys/map-e-jp.pem "${SITE_DIR}/map-e-jp.pem"
-          cp "${APK_FILE}" "${OUT_DIR}/packages.adb" "${OUT_DIR}/sha256sums" "${SITE_DIR}/${FEED_SERIES}/"
+          cp "${APK_FILE}" "${OUT_DIR}/packages.adb" "${OUT_DIR}/index.json" "${OUT_DIR}/sha256sums" "${SITE_DIR}/${FEED_SERIES}/"
 
           cat > "${SITE_DIR}/index.html" <<EOF
           <!DOCTYPE html>
@@ -322,6 +323,7 @@ jobs:
             <ul>
               <li><a href="./map-e-jp.pem">map-e-jp.pem</a> (ECDSA P-256 public signing key)</li>
               <li><a href="./${FEED_SERIES}/packages.adb">${FEED_SERIES}/packages.adb</a> (signed APK index)</li>
+              <li><a href="./${FEED_SERIES}/index.json">${FEED_SERIES}/index.json</a> (OpenWrt v2 package index metadata for <code>owut</code> / ASU)</li>
               <li><a href="./${FEED_SERIES}/${APK_BASE}">${FEED_SERIES}/${APK_BASE}</a> (signed package)</li>
               <li><a href="./${FEED_SERIES}/sha256sums">${FEED_SERIES}/sha256sums</a></li>
             </ul>

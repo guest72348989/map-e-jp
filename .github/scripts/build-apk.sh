@@ -78,7 +78,7 @@ APK_NAME="$(basename "$APK_PATH")"
 echo "Built package: $APK_NAME"
 
 mkdir -p "$OUT_DIR"
-rm -f "$OUT_DIR"/*.apk "$OUT_DIR/packages.adb" "$OUT_DIR/sha256sums"
+rm -f "$OUT_DIR"/*.apk "$OUT_DIR/packages.adb" "$OUT_DIR/index.json" "$OUT_DIR/sha256sums"
 cp "$APK_PATH" "$OUT_DIR/$APK_NAME"
 
 echo "=== 3. Sign standalone .apk with apk adbsign ==="
@@ -118,6 +118,33 @@ for dep in kmod-ip6-tunnel kmod-nft-nat ucode ucode-mod-fs ucode-mod-ubus ucode-
 	}
 done
 
+echo "=== 6b. Generate OpenWrt index.json (for owut / ASU clients) ==="
+if [ -x /builder/scripts/make-index-json.py ]; then
+	printf '%s\n' "$META_JSON" | /builder/scripts/make-index-json.py -f apk -a noarch - > "$OUT_DIR/index.json"
+else
+	printf '%s\n' "$META_JSON" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+pkgs = data.get("packages", data) if isinstance(data, dict) else data
+out = {
+    "version": 2,
+    "architecture": "noarch",
+    "packages": {p["name"]: p["version"] for p in pkgs},
+}
+print(json.dumps(out, indent=2))
+' > "$OUT_DIR/index.json"
+fi
+cat "$OUT_DIR/index.json"
+python3 -c '
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    idx = json.load(fh)
+assert idx.get("version") == 2, "unexpected index.json version: %r" % (idx.get("version"),)
+assert idx.get("architecture") == "noarch", "unexpected architecture: %r" % (idx.get("architecture"),)
+pkgs = idx.get("packages", {})
+assert "map-e-jp" in pkgs and pkgs["map-e-jp"], "map-e-jp missing from index.json"
+' "$OUT_DIR/index.json"
+
 echo "=== 7. Verify multi-arch feed resolution (x86_64, aarch64, 32-bit arm) ==="
 for arch in x86_64 aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4; do
 	TEST_ROOT="$(mktemp -d)"
@@ -151,7 +178,7 @@ done
 echo "=== 8. Generate sha256sums ==="
 (
 	cd "$OUT_DIR"
-	sha256sum "$APK_NAME" packages.adb > sha256sums
+	sha256sum "$APK_NAME" packages.adb index.json > sha256sums
 	cat sha256sums
 )
 
