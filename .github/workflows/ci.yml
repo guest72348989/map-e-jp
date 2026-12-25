@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+env:
+  OPENWRT_VERSION: "25.12.7"
+
+jobs:
+  test:
+    name: Run unit & CLI tests (OpenWrt ${{ env.OPENWRT_VERSION }} rootfs)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run test suite in OpenWrt rootfs container
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            "ghcr.io/openwrt/rootfs:x86_64-${{ env.OPENWRT_VERSION }}" \
+            /bin/sh /src/tests/run_tests.sh
+
+  build-apk:
+    name: Build & verify noarch APK (OpenWrt ${{ env.OPENWRT_VERSION }} SDK)
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build and verify APK with ephemeral key
+        run: |
+          mkdir -p "${{ runner.temp }}/apk-out"
+          chmod 777 "${{ runner.temp }}/apk-out"
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            -v "${{ runner.temp }}/apk-out:/out" \
+            -e SRC_DIR=/src \
+            -e OUT_DIR=/out \
+            "ghcr.io/openwrt/sdk:x86_64-${{ env.OPENWRT_VERSION }}" \
+            bash /src/.github/scripts/build-apk.sh
+
+      - name: Upload CI test APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: map-e-jp-ci-apk
+          path: |
+            ${{ runner.temp }}/apk-out/*.apk
+            ${{ runner.temp }}/apk-out/packages.adb
+            ${{ runner.temp }}/apk-out/sha256sums
+          retention-days: 7

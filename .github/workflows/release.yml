@@ -1,0 +1,312 @@
+name: Release Signed APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Package version (PKG_VERSION, e.g. 0.1.0)"
+        required: true
+        type: string
+      pkg_release:
+        description: "Package release number (PKG_RELEASE, default 1)"
+        required: true
+        default: "1"
+        type: string
+      openwrt_version:
+        description: "OpenWrt SDK version tag (e.g. 25.12.7)"
+        required: true
+        default: "25.12.7"
+        type: string
+      prerelease:
+        description: "Mark as pre-release (skips updating the stable GitHub Pages APK feed)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: release-map-e-jp
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build, Sign & Publish APK
+    runs-on: ubuntu-latest
+    outputs:
+      deploy_pages: ${{ steps.meta.outputs.deploy_pages }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate inputs and compute release metadata
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PKG_RELEASE: ${{ inputs.pkg_release }}
+          INPUT_OPENWRT_VERSION: ${{ inputs.openwrt_version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$ ]]; then
+            echo "::error::Invalid version '$INPUT_VERSION'. Expected semantic version such as 0.1.0"
+            exit 1
+          fi
+          if ! [[ "$INPUT_PKG_RELEASE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Invalid pkg_release '$INPUT_PKG_RELEASE'. Expected a positive integer (e.g. 1)"
+            exit 1
+          fi
+          if ! [[ "$INPUT_OPENWRT_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-[A-Za-z0-9.]+)?$ ]]; then
+            echo "::error::Invalid openwrt_version '$INPUT_OPENWRT_VERSION'"
+            exit 1
+          fi
+
+          if [ "$INPUT_PKG_RELEASE" = "1" ]; then
+            TAG="v${INPUT_VERSION}"
+          else
+            TAG="v${INPUT_VERSION}-r${INPUT_PKG_RELEASE}"
+          fi
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::Git tag '${TAG}' already exists. Bump version or pkg_release."
+            exit 1
+          fi
+
+          if [ "$INPUT_PRERELEASE" != "true" ] && [ "${GITHUB_REF_NAME}" != "main" ]; then
+            echo "::error::Stable releases must be run from the 'main' branch (current: ${GITHUB_REF_NAME})."
+            exit 1
+          fi
+
+          FEED_SERIES="$(echo "$INPUT_OPENWRT_VERSION" | cut -d. -f1-2)"
+          DEPLOY_PAGES="true"
+          if [ "$INPUT_PRERELEASE" = "true" ]; then
+            DEPLOY_PAGES="false"
+          fi
+
+          {
+            echo "version=${INPUT_VERSION}"
+            echo "pkg_release=${INPUT_PKG_RELEASE}"
+            echo "openwrt_version=${INPUT_OPENWRT_VERSION}"
+            echo "feed_series=${FEED_SERIES}"
+            echo "tag=${TAG}"
+            echo "deploy_pages=${DEPLOY_PAGES}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run unit & CLI tests in OpenWrt rootfs container
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            "ghcr.io/openwrt/rootfs:x86_64-${{ steps.meta.outputs.openwrt_version }}" \
+            /bin/sh /src/tests/run_tests.sh
+
+      - name: Update PKG_VERSION and PKG_RELEASE in Makefile
+        env:
+          NEW_VERSION: ${{ steps.meta.outputs.version }}
+          NEW_RELEASE: ${{ steps.meta.outputs.pkg_release }}
+        run: |
+          set -euo pipefail
+          sed -i "s/^PKG_VERSION:=.*/PKG_VERSION:=${NEW_VERSION}/" package/map-e-jp/Makefile
+          sed -i "s/^PKG_RELEASE:=.*/PKG_RELEASE:=${NEW_RELEASE}/" package/map-e-jp/Makefile
+          grep -E '^PKG_(VERSION|RELEASE):=' package/map-e-jp/Makefile
+
+      - name: Build, sign, and verify APK in OpenWrt SDK container
+        env:
+          APK_PRIVATE_KEY: ${{ secrets.APK_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APK_PRIVATE_KEY" ]; then
+            echo "::error::Repository secret APK_PRIVATE_KEY is not set."
+            exit 1
+          fi
+
+          KEY_DIR="$(mktemp -d "${{ runner.temp }}/apk-keys.XXXXXX")"
+          OUT_DIR="${{ runner.temp }}/apk-out"
+          mkdir -p "$OUT_DIR"
+          chmod 755 "$KEY_DIR"
+          chmod 777 "$OUT_DIR"
+
+          trap 'rm -rf "$KEY_DIR"' EXIT
+
+          printf '%s\n' "$APK_PRIVATE_KEY" > "$KEY_DIR/private-key.pem"
+          # SDK container runs as UID 1000 (buildbot); mount private key read-only inside runner temp.
+          chmod 644 "$KEY_DIR/private-key.pem"
+
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            -v "${KEY_DIR}:/keys:ro" \
+            -v "${OUT_DIR}:/out" \
+            -e SRC_DIR=/src \
+            -e OUT_DIR=/out \
+            -e SIGN_KEY_FILE=/keys/private-key.pem \
+            -e PUB_KEY_FILE=/src/keys/map-e-jp.pem \
+            "ghcr.io/openwrt/sdk:x86_64-${{ steps.meta.outputs.openwrt_version }}" \
+            bash /src/.github/scripts/build-apk.sh
+
+          rm -rf "$KEY_DIR"
+
+      - name: Commit version bump and push release tag
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git diff --quiet package/map-e-jp/Makefile; then
+            git add package/map-e-jp/Makefile
+            git commit -m "Release ${TAG}"
+            if [ "$PRERELEASE" != "true" ]; then
+              git push origin "HEAD:${GITHUB_REF_NAME}"
+            fi
+          fi
+
+          git tag -a "${TAG}" -m "Release ${TAG}"
+          git push origin "refs/tags/${TAG}"
+
+      - name: Create GitHub Release with signed APK assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          PKG_RELEASE: ${{ steps.meta.outputs.pkg_release }}
+          FEED_SERIES: ${{ steps.meta.outputs.feed_series }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          OUT_DIR: ${{ runner.temp }}/apk-out
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          APK_FILE="$(ls "${OUT_DIR}"/map-e-jp-*.apk | head -n 1)"
+          APK_BASE="$(basename "$APK_FILE")"
+          PAGES_BASE="https://${OWNER}.github.io/${REPO_NAME}"
+
+          cat > "${{ runner.temp }}/release-notes.md" <<EOF
+          ## \`map-e-jp\` ${VERSION} (r${PKG_RELEASE})
+
+          Architecture-independent (\`noarch\`) signed APK package for **OpenWrt ${FEED_SERIES}+** (\`aarch64\`, \`x86_64\`, \`arm\`, etc.).
+
+          ### Install via Custom APK Feed (Recommended)
+
+          \`\`\`sh
+          wget -O /etc/apk/keys/map-e-jp.pem ${PAGES_BASE}/map-e-jp.pem
+          grep -qxF '${PAGES_BASE}/${FEED_SERIES}/packages.adb' /etc/apk/repositories.d/customfeeds.list 2>/dev/null || \\
+            echo '${PAGES_BASE}/${FEED_SERIES}/packages.adb' >> /etc/apk/repositories.d/customfeeds.list
+          grep -qxF '/etc/apk/keys/map-e-jp.pem' /etc/sysupgrade.conf 2>/dev/null || \\
+            echo '/etc/apk/keys/map-e-jp.pem' >> /etc/sysupgrade.conf
+          apk update && apk add map-e-jp
+          \`\`\`
+
+          ### Direct Download & Install
+
+          \`\`\`sh
+          wget -O /etc/apk/keys/map-e-jp.pem https://github.com/${REPO}/releases/download/${TAG}/map-e-jp.pem
+          wget -O /tmp/${APK_BASE} https://github.com/${REPO}/releases/download/${TAG}/${APK_BASE}
+          apk add /tmp/${APK_BASE}
+          \`\`\`
+
+          ### SHA-256 Checksums
+
+          \`\`\`text
+          $(cat "${OUT_DIR}/sha256sums")
+          \`\`\`
+          EOF
+
+          EXTRA_FLAGS=()
+          if [ "$PRERELEASE" = "true" ]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
+
+          gh release create "${TAG}" \
+            "${APK_FILE}" \
+            "${OUT_DIR}/packages.adb" \
+            "${OUT_DIR}/sha256sums" \
+            keys/map-e-jp.pem \
+            --title "map-e-jp ${TAG}" \
+            --notes-file "${{ runner.temp }}/release-notes.md" \
+            "${EXTRA_FLAGS[@]}"
+
+      - name: Assemble GitHub Pages APK feed site
+        if: steps.meta.outputs.deploy_pages == 'true'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          PKG_RELEASE: ${{ steps.meta.outputs.pkg_release }}
+          FEED_SERIES: ${{ steps.meta.outputs.feed_series }}
+          OUT_DIR: ${{ runner.temp }}/apk-out
+          SITE_DIR: ${{ runner.temp }}/pages-site
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          APK_FILE="$(ls "${OUT_DIR}"/map-e-jp-*.apk | head -n 1)"
+          APK_BASE="$(basename "$APK_FILE")"
+          PAGES_BASE="https://${OWNER}.github.io/${REPO_NAME}"
+
+          mkdir -p "${SITE_DIR}/${FEED_SERIES}"
+          cp keys/map-e-jp.pem "${SITE_DIR}/map-e-jp.pem"
+          cp "${APK_FILE}" "${OUT_DIR}/packages.adb" "${OUT_DIR}/sha256sums" "${SITE_DIR}/${FEED_SERIES}/"
+
+          cat > "${SITE_DIR}/index.html" <<EOF
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>map-e-jp OpenWrt APK Repository</title>
+            <style>
+              body { font-family: system-ui, -apple-system, sans-serif; max-width: 760px; margin: 2.5rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+              pre { background: #f6f8fa; padding: 1rem; border-radius: 6px; overflow-x: auto; }
+              code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+              a { color: #0969da; }
+            </style>
+          </head>
+          <body>
+            <h1><code>map-e-jp</code> OpenWrt APK Repository</h1>
+            <p>Signed architecture-independent (<code>noarch</code>) APK feed for OpenWrt ${FEED_SERIES}+.</p>
+            <p><strong>Latest release:</strong> <a href="https://github.com/${REPO}/releases/tag/${TAG}">${TAG}</a> (<code>${APK_BASE}</code>)</p>
+            <h2>One-time setup &amp; install</h2>
+            <pre><code>wget -O /etc/apk/keys/map-e-jp.pem ${PAGES_BASE}/map-e-jp.pem
+          echo '${PAGES_BASE}/${FEED_SERIES}/packages.adb' &gt;&gt; /etc/apk/repositories.d/customfeeds.list
+          echo '/etc/apk/keys/map-e-jp.pem' &gt;&gt; /etc/sysupgrade.conf
+          apk update &amp;&amp; apk add map-e-jp</code></pre>
+            <h2>Files</h2>
+            <ul>
+              <li><a href="./map-e-jp.pem">map-e-jp.pem</a> (ECDSA P-256 public signing key)</li>
+              <li><a href="./${FEED_SERIES}/packages.adb">${FEED_SERIES}/packages.adb</a> (signed APK index)</li>
+              <li><a href="./${FEED_SERIES}/${APK_BASE}">${FEED_SERIES}/${APK_BASE}</a> (signed package)</li>
+              <li><a href="./${FEED_SERIES}/sha256sums">${FEED_SERIES}/sha256sums</a></li>
+            </ul>
+            <h2>SHA-256 Checksums</h2>
+            <pre><code>$(cat "${OUT_DIR}/sha256sums")</code></pre>
+            <p><a href="https://github.com/${REPO}">Source &amp; Documentation on GitHub</a> | <a href="https://github.com/${REPO}/releases">All Releases</a></p>
+          </body>
+          </html>
+          EOF
+
+      - name: Upload GitHub Pages artifact
+        if: steps.meta.outputs.deploy_pages == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/pages-site
+
+  deploy-pages:
+    name: Deploy APK Feed to GitHub Pages
+    needs: build-and-release
+    if: needs.build-and-release.outputs.deploy_pages == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

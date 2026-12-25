@@ -9,7 +9,7 @@ PKG_NAME:=map-e-jp
 PKG_VERSION:=0.1.0
 PKG_RELEASE:=1
 PKG_LICENSE:=GPL-2.0-only
-PKG_ARCH:=all
+PKG_MAINTAINER:=guest72348989 <373274589+guest72348989@users.noreply.github.com>
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -17,6 +17,7 @@ define Package/map-e-jp
   SECTION:=net
   CATEGORY:=Network
   TITLE:=MAP-E (draft-03/RFC7597) netifd handler for Japanese IPoE
+  URL:=https://github.com/guest72348989/map-e-jp
   PKGARCH:=all
   DEPENDS:=@IPV6 +kmod-ip6-tunnel +kmod-nft-nat +ucode +ucode-mod-fs +ucode-mod-ubus +ucode-mod-uci +curl +ca-bundle
 endef

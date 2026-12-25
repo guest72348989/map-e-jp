@@ -2,8 +2,10 @@
 
 **日本語** | [English](README.en.md)
 
-OpenWRTを日本国内のMAP-E通信（v6プラスやOCNバーチャルコネクトなど）で利用するためのハンドラーです。  
-既存の`map`パッケージに頼らない、独立した`netifd`用プロトコルハンドラーです。（`option proto 'map_e_jp'`）  
+OpenWRTを日本国内のMAP-E通信（v6プラスやOCNバーチャルコネクトなど）で簡単に利用するためのパッケージです。  
+外部の`map`パッケージや手動の`map.sh`の上書きなどには頼らず、全ての機能がこのパッケージ内で完結するようにできています。  
+
+インストール・設定手順は[インストール手順セクション](#インストール手順)をご参照ください。　
 
 
 ## 主な特徴
@@ -37,30 +39,54 @@ UCIスキーマの詳細、ランタイムファイル、ライフサイクル�
 
 ---
 
-## 動作要件
+## インストール手順
 
-- **OpenWrt `25.12`以上**が必須です。（`fw4` / `nftables`、`ucode`、`apk`を利用しているため）
-- 以下のパッケージが必要です。
+### 動作要件
+インストール前に必ず確認してください。
+
+- OpenWrt **`25.12`以上**が必須です。（`fw4` / `nftables`、`ucode`、`apk`を利用しているため）
+- 事前に複数の**パッケージのインストールが必要です**。  
+  以下のコマンドで入手できます。
 ```sh
 apk update
 apk add kmod-ip6-tunnel kmod-nft-nat ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci curl ca-bundle
 ```
 - ハードウェア面では以下が必要です。
-  - 最小スペック（非推奨）：フラッシュ16MB、メモリ128MB程度
-  - 推奨スペック（1ギガ）：フラッシュ32MB、メモリ256MB以上
-  - 推奨スペック（10ギガ）：フラッシュ32MB、メモリ512MB以上
+  - 最小（非推奨）：フラッシュ16MB、メモリ128MB程度
+  - 推奨（1ギガ）：フラッシュ32MB、メモリ256MB以上
+  - 推奨（10ギガ）：フラッシュ32MB、メモリ512MB以上
 
----
+動作要件を確認後、以下の3つからインストール方法を選んでください。
 
-## インストール方法
+### インストール方法A: 署名済みAPKリポジトリから導入（推奨）
 
-### 手段A: OpenWrt `25.12` 用 `.apk` パッケージとしてビルド・導入
+署名用公開鍵とカスタムフィードを登録し、`apk`コマンド（またはLuCIのSystem → Software）から`map-e-jp`を直接インストール・更新できます。  
 
-`package/map-e-jp` を OpenWrt SDK またはビルドツリーの `package/` 配下へコピーし、`Network -> map-e-jp` を選択してビルドします。生成された `map-e-jp-*.apk` をルーター上で `apk add --allow-untrusted` によりインストールしてください。
+```sh
+wget -O /etc/apk/keys/map-e-jp.pem https://guest72348989.github.io/map-e-jp/map-e-jp.pem
+echo "https://guest72348989.github.io/map-e-jp/25.12/packages.adb" >> /etc/apk/repositories.d/customfeeds.list
+echo "/etc/apk/keys/map-e-jp.pem" >> /etc/sysupgrade.conf
 
-### 方法B: ファイルを直接配置（`sysupgrade` 後も保持）
+apk update
+apk add map-e-jp
+```
 
-`package/map-e-jp/files/*` の内容をルーターの `/` 配下へコピーし、実行権限の付与とサービス有効化を行います。
+以降のアップデートは `apk update && apk upgrade` で適用できます。
+
+### インストール方法B: GitHub Releasesから署名済みAPKを直接ダウンロードして導入
+
+[Releases](https://github.com/guest72348989/map-e-jp/releases)ページから署名済み`.apk`と公開鍵（`map-e-jp.pem`）をダウンロードしてインストールします。
+
+```sh
+wget -O /etc/apk/keys/map-e-jp.pem https://github.com/guest72348989/map-e-jp/releases/latest/download/map-e-jp.pem
+apk add /tmp/map-e-jp-*.apk
+```
+
+### インストール方法方法C: ソースからのビルド、またはファイル直接配置（`sysupgrade` 後も保持）
+
+ローカルでビルドする場合は、`package/map-e-jp`をOpenWrt SDKまたはビルドツリーの`package/`配下へコピーし、`Network -> map-e-jp`を選択してビルド後、生成された `map-e-jp-*.apk`を`apk add --allow-untrusted`でインストールしてください。
+
+パッケージを使わず直接配置する場合、`package/map-e-jp/files/*`をルーターの`/`配下へコピーし、実行権限の付与とサービス有効化を行ってください。
 
 ```sh
 chmod +x /lib/netifd/proto/map_e_jp.sh \
@@ -73,7 +99,7 @@ chmod +x /lib/netifd/proto/map_e_jp.sh \
 /etc/init.d/map-e-jp start
 ```
 
-ファームウェア更新（`sysupgrade`）後も構成を維持するため、以下のパスを `/etc/sysupgrade.conf` に追記してください。
+ファームウェア更新（`sysupgrade`）後も構成を維持するため、以下のパスを`/etc/sysupgrade.conf`に追記してください。
 
 ```text
 /etc/map-e-jp/
@@ -88,7 +114,7 @@ chmod +x /lib/netifd/proto/map_e_jp.sh \
 
 ---
 
-## 設定例
+## 必要な設定と記入例
 
 ### 1. 下位 IPv6 WAN インターフェース（`wan6`）
 
@@ -122,8 +148,8 @@ config dhcp 'lan'
 
 *（10ギガプランやひかり電話契約プランなど **DHCPv6-PD `/56`** が利用できる回線では、`lan` は `relay` ではなく通常の `server` モードのままで問題ありません。）*
 
-### 2. MAP-E インターフェース — 手動モード
-割り当てられたIPv6アドレスを元にネット上の計算機などで設定値を計算し、必要に応じて書き換えてください。
+### 2. MAP-E インターフェース - 手動モードの場合
+`wan6`に割り当てられたIPv6アドレスをネット上の計算ツールなどにコピペし、必要な設定値を計算し、以下の数値を書き換えてください。
 
 ```uci
 config interface 'wan6mape'

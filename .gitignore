@@ -1,6 +1,8 @@
 # Local notes & private configs
 /drafting/
 local/
+.keys/
+*private-key*.pem
 .env
 *.rules.json
 *.rules.jsonp
