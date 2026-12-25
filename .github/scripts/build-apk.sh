@@ -126,6 +126,7 @@ for arch in x86_64 aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4; do
 	"$APK_BIN" \
 		--root "$TEST_ROOT" \
 		--arch "$arch" \
+		--usermode \
 		--initdb \
 		--no-cache \
 		--repositories-file /dev/null \
@@ -133,6 +134,7 @@ for arch in x86_64 aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4; do
 	FOUND="$("$APK_BIN" \
 		--root "$TEST_ROOT" \
 		--arch "$arch" \
+		--usermode \
 		--no-cache \
 		--repositories-file /dev/null \
 		--repository "file://$OUT_DIR/packages.adb" \
