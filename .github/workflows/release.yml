@@ -1,16 +1,20 @@
 name: Release Signed APK
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'package/map-e-jp/Makefile'
   workflow_dispatch:
     inputs:
       version:
-        description: "Package version (PKG_VERSION, e.g. 0.1.0)"
-        required: true
+        description: "Package version (PKG_VERSION, e.g. 0.2.0; defaults to Makefile)"
+        required: false
         type: string
       pkg_release:
-        description: "Package release number (PKG_RELEASE, default 1)"
-        required: true
-        default: "1"
+        description: "Package release number (PKG_RELEASE; defaults to Makefile)"
+        required: false
         type: string
       openwrt_version:
         description: "OpenWrt SDK version tag (e.g. 25.12.7)"
@@ -22,6 +26,9 @@ on:
         required: false
         default: false
         type: boolean
+
+env:
+  DEFAULT_OPENWRT_VERSION: "25.12.7"
 
 permissions:
   contents: write
@@ -37,6 +44,7 @@ jobs:
     name: Build, Sign & Publish APK
     runs-on: ubuntu-latest
     outputs:
+      should_release: ${{ steps.meta.outputs.should_release }}
       deploy_pages: ${{ steps.meta.outputs.deploy_pages }}
       tag: ${{ steps.meta.outputs.tag }}
     steps:
@@ -48,57 +56,85 @@ jobs:
       - name: Validate inputs and compute release metadata
         id: meta
         env:
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PKG_RELEASE: ${{ inputs.pkg_release }}
           INPUT_OPENWRT_VERSION: ${{ inputs.openwrt_version }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
-          if ! [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$ ]]; then
-            echo "::error::Invalid version '$INPUT_VERSION'. Expected semantic version such as 0.1.0"
+          MAKE_VERSION="$(sed -n 's/^PKG_VERSION:=\(.*\)$/\1/p' package/map-e-jp/Makefile | head -n 1 | tr -d '[:space:]')"
+          MAKE_RELEASE="$(sed -n 's/^PKG_RELEASE:=\(.*\)$/\1/p' package/map-e-jp/Makefile | head -n 1 | tr -d '[:space:]')"
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            VERSION="$MAKE_VERSION"
+            PKG_RELEASE="$MAKE_RELEASE"
+            OPENWRT_VERSION="$DEFAULT_OPENWRT_VERSION"
+            PRERELEASE="false"
+          else
+            VERSION="${INPUT_VERSION:-$MAKE_VERSION}"
+            PKG_RELEASE="${INPUT_PKG_RELEASE:-$MAKE_RELEASE}"
+            OPENWRT_VERSION="${INPUT_OPENWRT_VERSION:-$DEFAULT_OPENWRT_VERSION}"
+            PRERELEASE="${INPUT_PRERELEASE:-false}"
+          fi
+
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$ ]]; then
+            echo "::error::Invalid version '$VERSION'. Expected semantic version such as 0.1.0"
             exit 1
           fi
-          if ! [[ "$INPUT_PKG_RELEASE" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::Invalid pkg_release '$INPUT_PKG_RELEASE'. Expected a positive integer (e.g. 1)"
+          if ! [[ "$PKG_RELEASE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Invalid pkg_release '$PKG_RELEASE'. Expected a positive integer (e.g. 1)"
             exit 1
           fi
-          if ! [[ "$INPUT_OPENWRT_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-[A-Za-z0-9.]+)?$ ]]; then
-            echo "::error::Invalid openwrt_version '$INPUT_OPENWRT_VERSION'"
+          if ! [[ "$OPENWRT_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-[A-Za-z0-9.]+)?$ ]]; then
+            echo "::error::Invalid openwrt_version '$OPENWRT_VERSION'"
             exit 1
           fi
 
-          if [ "$INPUT_PKG_RELEASE" = "1" ]; then
-            TAG="v${INPUT_VERSION}"
+          if [ "$PKG_RELEASE" = "1" ]; then
+            TAG="v${VERSION}"
           else
-            TAG="v${INPUT_VERSION}-r${INPUT_PKG_RELEASE}"
+            TAG="v${VERSION}-r${PKG_RELEASE}"
           fi
 
           if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            if [ "$EVENT_NAME" = "push" ]; then
+              echo "::notice::Tag '${TAG}' already exists (PKG_VERSION/PKG_RELEASE unchanged); skipping automatic release."
+              {
+                echo "should_release=false"
+                echo "deploy_pages=false"
+                echo "tag=${TAG}"
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "::error::Git tag '${TAG}' already exists. Bump version or pkg_release."
             exit 1
           fi
 
-          if [ "$INPUT_PRERELEASE" != "true" ] && [ "${GITHUB_REF_NAME}" != "main" ]; then
+          if [ "$PRERELEASE" != "true" ] && [ "${GITHUB_REF_NAME}" != "main" ]; then
             echo "::error::Stable releases must be run from the 'main' branch (current: ${GITHUB_REF_NAME})."
             exit 1
           fi
 
-          FEED_SERIES="$(echo "$INPUT_OPENWRT_VERSION" | cut -d. -f1-2)"
+          FEED_SERIES="$(echo "$OPENWRT_VERSION" | cut -d. -f1-2)"
           DEPLOY_PAGES="true"
-          if [ "$INPUT_PRERELEASE" = "true" ]; then
+          if [ "$PRERELEASE" = "true" ]; then
             DEPLOY_PAGES="false"
           fi
 
           {
-            echo "version=${INPUT_VERSION}"
-            echo "pkg_release=${INPUT_PKG_RELEASE}"
-            echo "openwrt_version=${INPUT_OPENWRT_VERSION}"
+            echo "should_release=true"
+            echo "version=${VERSION}"
+            echo "pkg_release=${PKG_RELEASE}"
+            echo "openwrt_version=${OPENWRT_VERSION}"
+            echo "prerelease=${PRERELEASE}"
             echo "feed_series=${FEED_SERIES}"
             echo "tag=${TAG}"
             echo "deploy_pages=${DEPLOY_PAGES}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Run unit & CLI tests in OpenWrt rootfs container
+        if: steps.meta.outputs.should_release == 'true'
         run: |
           docker run --rm \
             -v "${{ github.workspace }}:/src:ro" \
@@ -106,6 +142,7 @@ jobs:
             /bin/sh /src/tests/run_tests.sh
 
       - name: Update PKG_VERSION and PKG_RELEASE in Makefile
+        if: steps.meta.outputs.should_release == 'true'
         env:
           NEW_VERSION: ${{ steps.meta.outputs.version }}
           NEW_RELEASE: ${{ steps.meta.outputs.pkg_release }}
@@ -116,6 +153,7 @@ jobs:
           grep -E '^PKG_(VERSION|RELEASE):=' package/map-e-jp/Makefile
 
       - name: Build, sign, and verify APK in OpenWrt SDK container
+        if: steps.meta.outputs.should_release == 'true'
         env:
           APK_PRIVATE_KEY: ${{ secrets.APK_PRIVATE_KEY }}
         run: |
@@ -151,9 +189,10 @@ jobs:
           rm -rf "$KEY_DIR"
 
       - name: Commit version bump and push release tag
+        if: steps.meta.outputs.should_release == 'true'
         env:
           TAG: ${{ steps.meta.outputs.tag }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -171,13 +210,14 @@ jobs:
           git push origin "refs/tags/${TAG}"
 
       - name: Create GitHub Release with signed APK assets
+        if: steps.meta.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.meta.outputs.tag }}
           VERSION: ${{ steps.meta.outputs.version }}
           PKG_RELEASE: ${{ steps.meta.outputs.pkg_release }}
           FEED_SERIES: ${{ steps.meta.outputs.feed_series }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
           OUT_DIR: ${{ runner.temp }}/apk-out
           REPO: ${{ github.repository }}
           OWNER: ${{ github.repository_owner }}
@@ -234,7 +274,7 @@ jobs:
             "${EXTRA_FLAGS[@]}"
 
       - name: Assemble GitHub Pages APK feed site
-        if: steps.meta.outputs.deploy_pages == 'true'
+        if: steps.meta.outputs.should_release == 'true' && steps.meta.outputs.deploy_pages == 'true'
         env:
           TAG: ${{ steps.meta.outputs.tag }}
           VERSION: ${{ steps.meta.outputs.version }}
@@ -293,7 +333,7 @@ jobs:
           EOF
 
       - name: Upload GitHub Pages artifact
-        if: steps.meta.outputs.deploy_pages == 'true'
+        if: steps.meta.outputs.should_release == 'true' && steps.meta.outputs.deploy_pages == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/pages-site
@@ -301,7 +341,7 @@ jobs:
   deploy-pages:
     name: Deploy APK Feed to GitHub Pages
     needs: build-and-release
-    if: needs.build-and-release.outputs.deploy_pages == 'true'
+    if: needs.build-and-release.outputs.should_release == 'true' && needs.build-and-release.outputs.deploy_pages == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
