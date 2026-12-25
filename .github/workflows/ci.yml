@@ -13,7 +13,7 @@ env:
 
 jobs:
   test:
-    name: Run unit & CLI tests (OpenWrt ${{ env.OPENWRT_VERSION }} rootfs)
+    name: Run unit & CLI tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -27,7 +27,7 @@ jobs:
             /bin/sh /src/tests/run_tests.sh
 
   build-apk:
-    name: Build & verify noarch APK (OpenWrt ${{ env.OPENWRT_VERSION }} SDK)
+    name: Build & verify noarch APK
     runs-on: ubuntu-latest
     needs: test
     steps:
