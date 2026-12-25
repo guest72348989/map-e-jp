@@ -16,7 +16,7 @@ handle_iface() {
 	config_get tunlink "$cfg" tunlink "wan6"
 	[ "$tunlink" = "$INTERFACE" ] || return 0
 
-	/usr/sbin/map-e-jp-ctl check "$cfg" --reason prefix_change >/dev/null 2>&1 &
+	/usr/sbin/map-e-jp-ctl check "$cfg" --reason ifupdate >/dev/null 2>&1 &
 }
 
 config_load network

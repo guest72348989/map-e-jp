@@ -262,7 +262,8 @@ function evaluate_iface(iface, cfg, opts) {
 	let fetch_meta = null;
 
 	if (mode == 'auto') {
-		let effective_reason = prefix_changed ? 'prefix_change' : reason;
+		// Only bypass refresh_interval on hotplug ifupdate when the prefix actually changed.
+		let effective_reason = prefix_changed ? 'prefix_change' : ((reason == 'ifupdate') ? 'refresh' : reason);
 		fetch_meta = fetch_rules({
 			iface: iface,
 			api_url: cfg.api_url,

@@ -72,7 +72,7 @@ proto_map_e_jp_setup() {
 		map_e_jp_reload_fw4
 		proto_notify_error "$cfg" "$err"
 		case "$err" in
-			PREFIX_CHANGED|NO_MATCHING_RULE|INCOMPLETE_MANUAL_CONFIG|INVALID_MANUAL_RULES|ALL_PORTS_EXCLUDED|INVALID_STATIC_*)
+			PREFIX_CHANGED|NO_MATCHING_RULE|INCOMPLETE_MANUAL_CONFIG|INVALID_MANUAL_RULES|ALL_PORTS_EXCLUDED|INVALID_STATIC_*|COOLDOWN_NO_CACHE|NO_API_URL)
 				proto_block_restart "$cfg"
 				;;
 			*)
@@ -144,7 +144,6 @@ proto_map_e_jp_setup() {
 	json_add_array ip6addr
 	json_add_string "" "$ce_ipv6"
 	json_close_array
-	json_close_object
 	ubus call network add_dynamic "$(json_dump)" >/dev/null 2>&1
 	json_cleanup
 	json_set_namespace "$old_ns_dyn"

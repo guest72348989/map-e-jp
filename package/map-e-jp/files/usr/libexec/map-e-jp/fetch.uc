@@ -16,7 +16,7 @@ import {
 
 const MIN_SANE_EPOCH = 1700000000; // Nov 2023; below this, clock is likely unsynced
 
-export function ensure_dir(path) {
+function ensure_dir(path) {
 	if (!path || !length(path))
 		return false;
 	if (fs.stat(path))
@@ -38,7 +38,7 @@ function tmp_suffix() {
 	return c ? `${c[0]}_${c[1]}` : `${time()}`;
 }
 
-export function atomic_write(path, content) {
+function atomic_write(path, content) {
 	let idx = rindex(path, '/');
 	if (idx > 0)
 		ensure_dir(substr(path, 0, idx));
@@ -53,7 +53,7 @@ export function atomic_write(path, content) {
 	return true;
 }
 
-export function load_rules_file(path, api_format) {
+function load_rules_file(path, api_format) {
 	if (!path || !fs.stat(path))
 		return { ok: false, error: 'CACHE_MISSING' };
 	let raw = fs.readfile(path);
@@ -73,6 +73,10 @@ function default_now() {
 	};
 }
 
+function shell_quote(arg) {
+	return "'" + replace('' + arg, /'/g, "'\\''") + "'";
+}
+
 function default_http_fetch(url, timeout, tls_verify) {
 	let argv = [
 		'curl',
@@ -86,12 +90,30 @@ function default_http_fetch(url, timeout, tls_verify) {
 		push(argv, '-k');
 	push(argv, '--', url);
 
-	let proc = fs.popen(argv, 'r');
-	if (!proc)
-		return { ok: false, http_code: 0, error: 'CURL_EXEC_FAILED', body: '' };
+	// ucode's fs.popen() only accepts a shell command string (arrays fail with EINVAL)
+	let cmd = join(' ', map(argv, shell_quote));
 
-	let out = proc.read('all') || '';
-	let rc = proc.close();
+	// On boot/network-restart, netifd may start map_e_jp before dnsmasq finishes
+	// loading resolv.conf.auto from wan6. Retry briefly on local DNS failure
+	// (curl exit 6: could not resolve host — zero packets sent to remote API).
+	let dns_waits = [ 2000, 3000 ];
+	let out = '';
+	let rc = 0;
+
+	for (let attempt = 0; attempt <= length(dns_waits); attempt++) {
+		let proc = fs.popen(cmd, 'r');
+		if (!proc)
+			return { ok: false, http_code: 0, error: 'CURL_EXEC_FAILED', body: '' };
+
+		out = proc.read('all') || '';
+		rc = proc.close();
+
+		if (rc == 6 && attempt < length(dns_waits)) {
+			sleep(dns_waits[attempt]);
+			continue;
+		}
+		break;
+	}
 
 	let nl = rindex(out, '\n');
 	if (nl < 0)
@@ -126,7 +148,7 @@ function write_poll_state(path, state) {
 }
 
 // Fetch rules with strict >=20-min cooldown, advisory locking, and flash-friendly caching.
-export function fetch_rules(opts) {
+function fetch_rules(opts) {
 	opts = opts || {};
 	let iface = opts.iface || 'default';
 	let api_url_raw = opts.api_url ? trim('' + opts.api_url) : '';
@@ -218,6 +240,37 @@ export function fetch_rules(opts) {
 		}
 	}
 
+	// 2b. Reboot-loop guard: poll.json lives in tmpfs (/var/run) and resets on reboot.
+	// When no in-boot poll has happened yet, use the flash cache file's mtime (zero flash writes)
+	// to enforce both the >=20-min cooldown across reboots and 24h freshness on boot/refresh.
+	if (cached_rules && poll.last_attempt_mono == null && now.epoch >= MIN_SANE_EPOCH) {
+		let cache_st = fs.stat(cache_file);
+		let cache_mtime = (opts.cache_mtime != null) ? opts.cache_mtime : (cache_st ? cache_st.mtime : null);
+		if (cache_mtime != null && cache_mtime >= MIN_SANE_EPOCH) {
+			let cache_age = now.epoch - cache_mtime;
+			if (cache_age >= 0 && cache_age < min_poll) {
+				return done({
+					ok: true,
+					action: 'cooldown',
+					cooldown_remaining: min_poll - cache_age,
+					rules: cached_rules,
+					changed: false,
+					poll: poll
+				});
+			}
+			if ((reason == 'boot' || reason == 'refresh') && cache_age >= 0 && cache_age < refresh_interval) {
+				return done({
+					ok: true,
+					action: 'cached_fresh',
+					rules: cached_rules,
+					changed: false,
+					next_refresh_in: refresh_interval - cache_age,
+					poll: poll
+				});
+			}
+		}
+	}
+
 	// 3. Guard against cold-boot unsynced clock when TLS verification is enabled and cache exists
 	if (tls_verify && now.epoch < MIN_SANE_EPOCH && cached_rules) {
 		return done({
@@ -229,10 +282,12 @@ export function fetch_rules(opts) {
 		});
 	}
 
-	// 4. Perform IPv6-only HTTP fetch and record attempt timestamp immediately
+	// 4. Perform IPv6-only HTTP fetch and persist attempt timestamp to tmpfs BEFORE curling
+	// so even SIGKILL mid-request cannot bypass the >=20-min cooldown.
 	poll.last_attempt_mono = now.mono;
 	poll.last_attempt_epoch = now.epoch;
 	poll.last_reason = reason;
+	write_poll_state(poll_path, poll);
 
 	let http = http_fn(api_url, timeout, tls_verify);
 	poll.last_http_code = http.http_code || 0;
@@ -311,3 +366,11 @@ export function fetch_rules(opts) {
 		poll: poll
 	});
 }
+
+export {
+	ensure_dir,
+	atomic_write,
+	load_rules_file,
+	shell_quote,
+	fetch_rules
+};

@@ -237,4 +237,40 @@ test ! -f "$TMPDIR/run/nft/chains/mape-wan6mape.nft"
 test -f "$TMPDIR/run/nft/00-empty.nft"
 echo "  OK: status & teardown verified"
 
+# 3h. Auto mode hotplug ifupdate with unchanged prefix must respect 24h refresh_interval (not poll!)
+mkdir -p "$TMPDIR/auto_etc" "$TMPDIR/auto_run"
+cp "$TMPDIR/rules.jsonp" "$TMPDIR/auto_etc/wan6auto.rules.json"
+printf '2001:db8:1234:5600::/64\n' > "$TMPDIR/auto_etc/wan6auto.prefix"
+# Write a poll state 1 hour in the past (past 20-min cooldown, inside 24h refresh_interval)
+"$UCODE" -e '
+	import * as fs from "fs";
+	let mc = clock(true);
+	let now_m = mc ? mc[0] : time();
+	let p = {
+		last_attempt_mono: now_m - 3600,
+		last_success_mono: now_m - 3600,
+		last_attempt_epoch: time() - 3600,
+		last_success_epoch: time() - 3600,
+		last_http_code: 200,
+		consecutive_errors: 0,
+		last_error: null
+	};
+	fs.writefile(ARGV[0], sprintf("%J\n", p));
+' "$TMPDIR/auto_run/wan6auto.poll.json"
+CFG_AUTO='{
+  "tunlink": "wan6",
+  "mode": "auto",
+  "api_url": "https://rules.example.invalid/should_not_be_called",
+  "refresh_interval": 86400,
+  "legacymap": 1
+}'
+CHK_IFUPD="$("$UCODE" "$CALC" check wan6auto \
+	--reason ifupdate \
+	--config-json "$CFG_AUTO" \
+	--ubus-file "$TMPDIR/ubus_ra64.json" \
+	--run-dir "$TMPDIR/auto_run" \
+	--etc-dir "$TMPDIR/auto_etc")"
+echo "$CHK_IFUPD" | grep -q '"rule_source": "cached_fresh"'
+echo "  OK: auto-mode ifupdate with unchanged prefix hits cached_fresh without polling"
+
 echo "=== ALL TESTS PASSED ==="

@@ -19,6 +19,7 @@ import {
 	render_nft
 } from '../package/map-e-jp/files/usr/libexec/map-e-jp/lib.uc';
 import {
+	shell_quote,
 	fetch_rules
 } from '../package/map-e-jp/files/usr/libexec/map-e-jp/fetch.uc';
 
@@ -422,6 +423,76 @@ let ocn_cached_calc = compute_mape(ocn_prefix, f_ocn2.rules, { legacymap: true }
 assert(ocn_cached_calc.ok, 'OCN cached rules compute cleanly');
 assert_eq(ocn_cached_calc.dmr, '2001:db8:ffff::2', 'OCN per-rule BR preserved across cache round-trip');
 assert_eq(length(ocn_cached_calc.fmrs), 0, 'OCN install_fmr=false preserved across cache round-trip');
+
+// 7. shell_quote safety & fs.popen() string execution check
+// ---------------------------------------------------------------------------
+let tricky_url = "https://rules.example.invalid/get?a=1&b=$(id)`echo x`&q='hi'";
+let quoted_cmd = `printf '%s' ${shell_quote(tricky_url)}`;
+let qp = fs.popen(quoted_cmd, 'r');
+assert(qp != null, 'fs.popen succeeds with shell-quoted command string');
+let qout = qp ? qp.read('all') : null;
+let qrc = qp ? qp.close() : -1;
+assert_eq(qrc, 0, 'fs.popen close returns 0');
+assert_eq(qout, tricky_url, 'shell_quote preserves special chars verbatim without shell expansion');
+
+// ---------------------------------------------------------------------------
+// 8. Reboot-loop guard (cache_mtime) & pre-fetch poll.json persistence
+// ---------------------------------------------------------------------------
+let reboot_run = `${tmp_base}/run_reboot`;
+let reboot_calls = 0;
+let reboot_http = () => { reboot_calls++; return { ok: true, http_code: 200, body: sample_jsonp }; };
+
+// Simulate fresh boot (no poll.json) 5 minutes after cache_file was written -> cooldown even on prefix_change
+let f_rb1 = fetch_rules({
+	iface: 'wan6mape',
+	api_url: 'https://rules.example.invalid/get_rules?callback=cb_mape',
+	cache_file: cache_file,
+	cache_mtime: 1750000000,
+	run_dir: reboot_run,
+	reason: 'prefix_change',
+	now_fn: () => ({ mono: 100, epoch: 1750000300 }),
+	http_fetch_fn: reboot_http
+});
+assert(f_rb1.ok, 'reboot <20min after cache returns cached rules');
+assert_eq(f_rb1.action, 'cooldown', 'reboot <20min after cache enforces cooldown');
+assert_eq(reboot_calls, 0, 'reboot <20min does NOT call API');
+
+// Simulate fresh boot 2 hours after cache_file was written -> cached_fresh on boot/refresh
+let f_rb2 = fetch_rules({
+	iface: 'wan6mape',
+	api_url: 'https://rules.example.invalid/get_rules?callback=cb_mape',
+	cache_file: cache_file,
+	cache_mtime: 1750000000,
+	run_dir: reboot_run,
+	reason: 'boot',
+	refresh_interval: 86400,
+	now_fn: () => ({ mono: 100, epoch: 1750007200 }),
+	http_fetch_fn: reboot_http
+});
+assert(f_rb2.ok, 'reboot <24h after cache returns cached rules');
+assert_eq(f_rb2.action, 'cached_fresh', 'reboot <24h after cache uses cached_fresh');
+assert_eq(reboot_calls, 0, 'reboot <24h does NOT call API');
+
+// Verify poll.json is written BEFORE http_fetch_fn runs (SIGKILL-safe cooldown)
+let kill_run = `${tmp_base}/run_preflight`;
+let poll_written_before_http = false;
+fetch_rules({
+	iface: 'wan6kill',
+	api_url: 'https://rules.example.invalid/get_rules?callback=cb_mape',
+	cache_file: `${etc_dir}/wan6kill.rules.json`,
+	run_dir: kill_run,
+	reason: 'boot',
+	now_fn: () => ({ mono: 7777, epoch: 1750000000 }),
+	http_fetch_fn: () => {
+		let raw = fs.readfile(`${kill_run}/wan6kill.poll.json`);
+		if (raw) {
+			let p = json(raw);
+			poll_written_before_http = (p && p.last_attempt_mono === 7777);
+		}
+		return { ok: true, http_code: 200, body: sample_jsonp };
+	}
+});
+assert(poll_written_before_http, 'poll.json persists last_attempt_mono before HTTP call begins');
 
 // Cleanup temp dir
 system([ 'rm', '-rf', tmp_base ]);

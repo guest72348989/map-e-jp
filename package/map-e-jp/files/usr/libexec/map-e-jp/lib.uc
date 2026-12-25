@@ -5,9 +5,9 @@
 // MAP-E (draft-ietf-softwire-map-03 & RFC 7597) calculation, port-set exclusion,
 // and fw4 nftables ruleset rendering.
 
-export const MIN_POLL_FLOOR = 1200; // 20 minutes hard floor
+const MIN_POLL_FLOOR = 1200; // 20 minutes hard floor
 
-export function parse_int_strict(val) {
+function parse_int_strict(val) {
 	if (type(val) == 'int')
 		return val;
 	if (type(val) == 'string') {
@@ -20,7 +20,7 @@ export function parse_int_strict(val) {
 	return null;
 }
 
-export function parse_bool(val, fallback) {
+function parse_bool(val, fallback) {
 	if (val == null || val === '')
 		return fallback;
 	if (type(val) == 'bool')
@@ -35,7 +35,7 @@ export function parse_bool(val, fallback) {
 	return fallback;
 }
 
-export function mask_bytes(bytes, bits) {
+function mask_bytes(bytes, bits) {
 	let out = [];
 	let total = length(bytes);
 	for (let i = 0; i < total; i++) {
@@ -52,7 +52,7 @@ export function mask_bytes(bytes, bits) {
 	return out;
 }
 
-export function parse_cidr(cidr, expected_len) {
+function parse_cidr(cidr, expected_len) {
 	if (type(cidr) != 'string')
 		return null;
 	let parts = split(trim(cidr), '/');
@@ -74,7 +74,7 @@ export function parse_cidr(cidr, expected_len) {
 	};
 }
 
-export function bits_equal(a, b, nbits) {
+function bits_equal(a, b, nbits) {
 	if (!a || !b)
 		return false;
 	let full_bytes = nbits >> 3;
@@ -92,7 +92,7 @@ export function bits_equal(a, b, nbits) {
 }
 
 // Extract nbits (0..32) starting at network bit index from_bit (MSB-first).
-export function extract_bits(bytes, from_bit, nbits) {
+function extract_bits(bytes, from_bit, nbits) {
 	if (nbits <= 0)
 		return 0;
 	let val = 0;
@@ -107,7 +107,7 @@ export function extract_bits(bytes, from_bit, nbits) {
 }
 
 // Overlay nbits from unsigned integer val into bytes starting at from_bit.
-export function write_bits(bytes, from_bit, nbits, val) {
+function write_bits(bytes, from_bit, nbits, val) {
 	for (let i = 0; i < nbits; i++) {
 		let pos = from_bit + i;
 		let byte_idx = pos >> 3;
@@ -120,7 +120,7 @@ export function write_bits(bytes, from_bit, nbits, val) {
 	}
 }
 
-export function is_global_ipv6(bytes) {
+function is_global_ipv6(bytes) {
 	if (!bytes || length(bytes) != 16)
 		return false;
 	// Exclude :: (unspecified), ::1 (loopback), fe80::/10 (link-local), ff00::/8 (multicast), fc00::/7 (ULA)
@@ -136,7 +136,7 @@ export function is_global_ipv6(bytes) {
 }
 
 // Strip optional JSONP callback wrapper and parse JSON.
-export function unwrap_jsonp(raw) {
+function unwrap_jsonp(raw) {
 	if (type(raw) != 'string')
 		return { ok: false, error: 'EMPTY_PAYLOAD' };
 	let s = trim(raw);
@@ -168,12 +168,12 @@ export function unwrap_jsonp(raw) {
 	return { ok: true, data: parsed };
 }
 
-export function url_encode_ipv6(addr) {
+function url_encode_ipv6(addr) {
 	return replace('' + addr, /:/g, '%3A');
 }
 
 // Expand optional URL placeholders: {prefix}, {prefix_encoded}, {prefixlen}.
-export function expand_api_url(url, prefix_info) {
+function expand_api_url(url, prefix_info) {
 	if (type(url) != 'string')
 		return '';
 	let out = trim(url);
@@ -193,7 +193,7 @@ export function expand_api_url(url, prefix_info) {
 //   - JPIX / v6plus format: { dmr, ipv6_fixlen?, id?, fmr: [{ ipv6, ipv4, ea_length, psid_offset }] }
 //   - OCN Virtual Connect format: { basicMapRules: [{ ipv6Prefix, ipv6PrefixLength, ipv4Prefix, ipv4PrefixLength, eaBitLength, psIdOffset, brIpv6Address }] }
 // api_format: 'auto' (default) | 'jpix' | 'ocn'
-export function validate_rules_payload(obj, api_format) {
+function validate_rules_payload(obj, api_format) {
 	if (type(obj) != 'object')
 		return { ok: false, error: 'INVALID_SCHEMA', detail: 'root must be object' };
 
@@ -368,7 +368,7 @@ export function validate_rules_payload(obj, api_format) {
 }
 
 // Serialize normalized rules to deterministic canonical JSON for flash-write deduplication.
-export function canonical_rules_json(rules) {
+function canonical_rules_json(rules) {
 	let out_fmr = [];
 	for (let r in rules.fmr) {
 		let entry = {
@@ -397,7 +397,7 @@ export function canonical_rules_json(rules) {
 }
 
 // Build a rules object from manual UCI BMR options.
-export function build_manual_rules(cfg) {
+function build_manual_rules(cfg) {
 	let dmr = cfg.peeraddr || cfg.dmr;
 	let ip6 = cfg.ip6prefix;
 	let ip6len = parse_int_strict(cfg.ip6prefixlen);
@@ -429,7 +429,7 @@ export function build_manual_rules(cfg) {
 }
 
 // Select subscriber IPv6 prefix from ubus interface status (PD /56 or RA /64) or static override.
-export function select_prefix(iface_status, prefix_source, user_prefix) {
+function select_prefix(iface_status, prefix_source, user_prefix) {
 	let src = lc(trim(prefix_source || 'auto'));
 
 	function pick_pd() {
@@ -507,7 +507,7 @@ export function select_prefix(iface_status, prefix_source, user_prefix) {
 }
 
 // Longest-prefix match of subscriber prefix against rules.fmr[].
-export function match_bmr(user_bytes, user_mask, rules) {
+function match_bmr(user_bytes, user_mask, rules) {
 	let best = null;
 	for (let r in rules.fmr) {
 		if (user_mask < r.prefix6len)
@@ -521,7 +521,7 @@ export function match_bmr(user_bytes, user_mask, rules) {
 }
 
 // Parse exclude_port list (array of strings/ints like "4384" or "4384-4390") into sorted merged ranges.
-export function parse_exclude_ports(list) {
+function parse_exclude_ports(list) {
 	if (!list)
 		return [];
 	let items = (type(list) == 'array') ? list : split(trim('' + list), /[ \t\r\n]+/);
@@ -554,7 +554,7 @@ export function parse_exclude_ports(list) {
 }
 
 // Subtract excluded port ranges from assigned port-sets, splitting ranges as needed.
-export function apply_port_exclusions(portsets, excludes) {
+function apply_port_exclusions(portsets, excludes) {
 	if (!length(excludes))
 		return portsets;
 	let out = [];
@@ -578,7 +578,7 @@ export function apply_port_exclusions(portsets, excludes) {
 }
 
 // Generate RFC 7597 / draft-03 port-set ranges.
-export function compute_portsets(psid, psidlen, offset) {
+function compute_portsets(psid, psidlen, offset) {
 	if (psidlen <= 0)
 		return [];
 	if (offset < 0 || psidlen > 16 || (offset + psidlen) > 16)
@@ -602,7 +602,7 @@ export function compute_portsets(psid, psidlen, offset) {
 }
 
 // Full MAP-E parameter computation.
-export function compute_mape(prefix_info, rules, opts) {
+function compute_mape(prefix_info, rules, opts) {
 	opts = opts || {};
 	if (!prefix_info || !prefix_info.bytes)
 		return { ok: false, error: 'NO_IPV6_PREFIX' };
@@ -718,7 +718,7 @@ export function compute_mape(prefix_info, rules, opts) {
 }
 
 // Render fw4 nftables snippets (chain-pre/srcnat dispatch + table-post chains).
-export function render_nft(cfg_name, link_name, ipv4, snat_portsets) {
+function render_nft(cfg_name, link_name, ipv4, snat_portsets) {
 	let safe_cfg = replace(cfg_name, /[^a-zA-Z0-9_]/g, '_');
 	let dispatch_lines = [
 		`# Generated by map-e-jp for interface '${cfg_name}'`
@@ -763,3 +763,28 @@ export function render_nft(cfg_name, link_name, ipv4, snat_portsets) {
 		chains: join('\n', chain_lines) + '\n'
 	};
 }
+
+export {
+	MIN_POLL_FLOOR,
+	parse_int_strict,
+	parse_bool,
+	mask_bytes,
+	parse_cidr,
+	bits_equal,
+	extract_bits,
+	write_bits,
+	is_global_ipv6,
+	unwrap_jsonp,
+	url_encode_ipv6,
+	expand_api_url,
+	validate_rules_payload,
+	canonical_rules_json,
+	build_manual_rules,
+	select_prefix,
+	match_bmr,
+	parse_exclude_ports,
+	apply_port_exclusions,
+	compute_portsets,
+	compute_mape,
+	render_nft
+};
