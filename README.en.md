@@ -4,6 +4,10 @@
 
 A simple, straightforward, self-contained package to set up OpenWRT routers under Japanese MAP-E providers (v6plus, OCN Virtual Connect, etc.).
 
+Please see the [installation section](#installation) for instructions.
+
+<br/>
+
 ## Features
 
 - **Standalone; never overwritten by `map` package updates:** Registers its own `netifd` protocol (`map_e_jp`) instead of patching `/lib/netifd/proto/map.sh`. Does not depend on `map` or `mapcalc`. No need to manually overwrite `map.sh` or similar.  
@@ -18,28 +22,34 @@ A simple, straightforward, self-contained package to set up OpenWRT routers unde
   - **Auto mode (`option api_url '...'`):** Automatic MAP-E configuration like commercial routers.  
 	  Polls a user-supplied JSON/JSONP rule endpoint over IPv6 (`curl -6`), strictly enforcing a ≥20-minute minimum cooldown, refreshing every 24 hours (`refresh_interval`), reacting to `wan6` prefix changes, caching last-known-good rules on flash only when changed, and falling back to cache on transient errors or empty payloads.
     - Supports `option api_format 'auto'|'jpix'|'ocn'`: **JPIX/v6plus** (`dmr`/`fmr[]`) is the primary tested schema; **OCN Virtual Connect** (`basicMapRules[]` with `{prefix}`/`{prefixlen}` URL placeholders) is included as **experimental** (unit-tested against the documented schema, not yet verified on a live OCN line).
-	> **Note:** This project does **not** ship or hardcode any proprietary ISP/VNE endpoint URLs or vendor keys.  
-	Automatic mode is for developers/professionals/etc.; users choosing automatic mode must provide their own rule-API URL in `/etc/config/network`.  
+    > [!WARNING]
+    > **Note:** This project does **not** ship or hardcode any proprietary ISP/VNE endpoint URLs or vendor keys.  
+    > Automatic mode is for developers/professionals/etc.; users choosing automatic mode must provide their own rule-API URL in `/etc/config/network`.  
 - **Sensible tunnel defaults:** MTU `1460` (`1500 - 40` IPv6 header), `legacymap '1'` (`draft-ietf-softwire-map-03`), and full kernel FMR loading for CE-to-CE mesh routing.
 - **Architecture-independent (`PKGARCH:=all`):** Implemented in pure `ucode` + POSIX `sh` — works identically on `aarch64` (e.g. TP-Link Archer AX80 v1 / `mediatek/filogic`), `x86_64`, `arm`, and `mips`.
 
 See [DESIGN.md](DESIGN.en.md) for the complete UCI schema, runtime files, and lifecycle specification.
 
----
+<br/>
+<br/>
 
-## Requirements
-- Requires OpenWrt `25.12+`
+## Installation
 
+### 1. Prerequisites
+- Ensure that your OpenWRT version is `25.12` or higher.
+- Install dependencies as shown below.
 ```sh
 apk update
 apk add kmod-ip6-tunnel kmod-nft-nat ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci curl ca-bundle
 ```
+- Ensure that your hardawre meets minimum requirements.
+  - Absolute bare minimum (not recommended): 16MB flash, 128MB RAM
+  - Recommended for 1Gbe: 32MB flash, 256MB+ RAM
+  - Recommended for 10Gbe: 32MB flash, 512MB+ RAM
 
----
+Once prerequisites are met, choose the installation method from one of the three below.  
 
-## Installation
-
-### Option A: Install from the Signed APK Feed (Recommended — OpenWrt `25.12+`)
+### 2a. Installation Option A: Install from the Signed APK Feed (Recommended)
 
 Add the signing public key and custom feed once, then install `map-e-jp` directly via `apk` (or LuCI **System → Software**). Because the package is architecture-independent (`noarch`), the same feed works across `aarch64`, `x86_64`, `arm`, and other OpenWrt `25.12+` targets.
 
@@ -54,7 +64,7 @@ apk add map-e-jp
 
 Future updates can be installed via `apk update && apk upgrade`.
 
-### Option B: Direct Signed `.apk` Download from GitHub Releases
+### 2b. Installation Option B: Direct Signed `.apk` Download from GitHub Releases
 
 Download the signed `.apk` and public key (`map-e-jp.pem`) from the [Releases](https://github.com/guest72348989/map-e-jp/releases) page:
 
@@ -63,7 +73,7 @@ wget -O /etc/apk/keys/map-e-jp.pem https://github.com/guest72348989/map-e-jp/rel
 apk add /tmp/map-e-jp-*.apk
 ```
 
-### Option C: Build from Source or Direct File Installation (Surviving `sysupgrade`)
+### 2c. Installation Option C: Build from Source or Direct File Installation (Surviving `sysupgrade`)
 
 To build locally, copy `package/map-e-jp` into your OpenWrt SDK or buildroot `package/` directory, select `Network -> map-e-jp`, build, and install the resulting `map-e-jp-*.apk` with `apk add --allow-untrusted`.
 
@@ -93,7 +103,11 @@ Add the following paths to `/etc/sysupgrade.conf` so they persist across firmwar
 /usr/share/nftables.d/table-post/50-map-e-jp.nft
 ```
 
----
+### 3. Configure the interfaces 
+See the section below.
+
+<br/>
+<br/>
 
 ## Configuration Examples
 
@@ -194,7 +208,8 @@ config interface 'wan6mape'
 
 Add `wan6mape` (and `wan6`) to the `wan` firewall zone in `/etc/config/firewall`.
 
----
+<br/>
+<br/>
 
 ## CLI & Troubleshooting
 
@@ -213,15 +228,11 @@ nft list chain inet fw4 srcnat
 * **MediaTek Filogic / `flow_offloading`:** If you enable `fw4` software/hardware flow offloading (`flow_offloading` / `flow_offloading_hw`) and observe IPv4 tunnel stalls or routing leaks, disable flow offloading to verify whether `nf_flow_table` is bypassing `ipip6` encapsulation.
 * **Cold boot without RTC:** If `tls_verify '1'` is enabled and NTP has not yet synced over IPv6 on first boot, `fetch.uc` automatically uses any cached rule file until the system clock is valid, then refreshes on the next periodic check. Ensure your NTP servers in `/etc/config/system` are reachable over IPv6 (e.g. `2.openwrt.pool.ntp.org` / `ntp.nict.jp`).
 
----
-
 ## Running Tests
 
 ```sh
 ./tests/run_tests.sh
 ```
-
----
 
 ## Acknowledgements
 

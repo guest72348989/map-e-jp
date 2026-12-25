@@ -7,16 +7,20 @@ OpenWRTを日本国内のMAP-E通信（v6プラスやOCNバーチャルコネク
 
 インストール・設定手順は[インストール手順セクション](#インストール手順)をご参照ください。　
 
+<br/>
 
-## 主な特徴
+## 主な機能・特徴
 
-- **`map` パッケージに頼らない・`map.sh`を上書きしない:** `/lib/netifd/proto/map.sh` などは直接書き換えず、独自の `netifd` プロトコル（`map_e_jp`）を登録します。既存の `map` パッケージや `mapcalc` に依存しません。
-- **割当ポートを全て利用:** MAP-Eにて割り当てられた全てのポートを利用し、`map`パッケージのポート割り当て問題（いわゆる「ニチバン問題」）を解消します。
+- **`map` パッケージに頼らない・`map.sh`を上書きしない**  
+  既存の `map` パッケージや `mapcalc` に依存しません。`/lib/netifd/proto/map.sh` などは直接書き換えず、独自の `netifd` プロトコル（`map_e_jp`）を登録します。
+- **割当ポートを全て利用**  
+  MAP-Eにて割り当てられた全てのポートを利用するので、OpenWRTの`map`パッケージのポート割り当て問題（いわゆる「ニチバン問題」）が起きません。
   - `/usr/share/nftables.d/` と `numgen inc mod N vmap` を用いて、割り当てられた全ポート範囲に `tcp` / `udp` / `icmp` の SNATを均等分散します。
   - ポート開放用途の `list exclude_port`（単一ポート `4384` または範囲 `4384-4390`）に対応し、インターフェース停止時にはルールをクリーンアップします。  
-- **RA `/64` （1ギガ、HGWなし）および DHCPv6-PD `/56`（10ギガまたはHGWあり）に自動対応:** `ubus` から DHCPv6-PD（`ipv6-prefix`）を取得し、存在しない場合は SLAAC/RA（`ipv6-address` `/64`）へ自動フォールバックします。  
+- **RA `/64` （1ギガ、HGWなし）および DHCPv6-PD `/56`（10ギガまたはHGWあり）に自動対応**  
+  `ubus` から DHCPv6-PD（`ipv6-prefix`）を取得し、存在しない場合は SLAAC/RA（`ipv6-address` `/64`）へ自動フォールバックします。  
   `prefix_source`（`auto` | `pd` | `ra` | `static`）による明示指定も可能です。
-- **MAP-E設定の手動モード・自動モード:**
+- **MAP-E設定の手動モード・自動モードに対応**
   - **手動モード:** 割り当てられたIPv6アドレスから必要な設定を計算する一般的な方式です。
 	計算用のツールや設定手順などが様々なガイドで紹介されている一般的な方式です。  
     - **再設定が必要かの確認:** 割り当てられたIPv6アドレスが変化した場合、可能な場合（`wan6`のプレフィックスが同一BMR内で変化した場合）は設定値を自動的に再計算しますので、再設定なしで利用しつづけられます。  
@@ -27,21 +31,23 @@ OpenWRTを日本国内のMAP-E通信（v6プラスやOCNバーチャルコネク
     - `option api_format 'auto'|'jpix'|'ocn'`でIXを指定できます。
     - **JPIX / v6プラス形式**（`dmr` / `fmr[]`）を主対象として実装・検証済みです。  
     - **OCN バーチャルコネクト形式**（`basicMapRules[]` および `{prefix}` / `{prefixlen}` URL テンプレート）は**実験的対応**として実装しています（スキーマに基づくユニットテスト済・OCN実回線では未検証）。
-	> [!WARNING]
-	> **注意:** 自動取得にはAPIエンドポイントの指定が必要です。  
-	自動モードは玄人・開発者向けです。本プロジェクトには、特定事業者・VNEの非公開API URLやベンダー固有のキーなどは一切同梱されません。また、そのような情報の取得の支持・奨励などは一切行いません。  
-	自動取得モードを利用する場合は `/etc/config/network`（`option api_url '...'`）にてルール取得APIのURLを設定してください。  
-  
-- **アーキテクチャ非依存（`PKGARCH:=all`）:** `ucode`とPOSIX`sh`のみで実装されており、`aarch64`、`x86_64`、`arm`、`mips` などアーキテクチャを問わず動作します。
-- **トンネルの自動初期設定:** MTU `1460`（IPv6 MTU `1500` - ヘッダー`40`バイト）、`legacymap '1'`（`draft-ietf-softwire-map-03`）、およびカーネル`ip6_tunnel`へのFMR登録を初期設定します。
+    > [!WARNING]
+    > **注意:** 自動取得にはAPIエンドポイントの指定が必要です。  
+    > 自動モードは玄人・開発者向けです。本プロジェクトには、特定事業者・VNEの非公開API URLやベンダー固有のキーなどは一切同梱されません。また、そのような情報の取得の支持・奨励などは一切行いません。  
+    > 自動取得モードを利用する場合は `/etc/config/network`（`option api_url '...'`）にてルール取得APIのURLを設定してください。  
+- **アーキテクチャ非依存**  
+  `ucode`とPOSIX`sh`のみで実装されているので、`aarch64`、`x86_64`、`arm`、`mips` などアーキテクチャを問わず動作します。
+- **トンネルの初期設定**  
+  MTU `1460`（IPv6 MTU `1500` - ヘッダー`40`バイト）、`legacymap '1'`（`draft-ietf-softwire-map-03`）、およびカーネル`ip6_tunnel`へのFMR登録を初期設定します。
 
 UCIスキーマの詳細、ランタイムファイル、ライフサイクル仕様などについては [DESIGN.ja.md](DESIGN.ja.md)（英語版: [DESIGN.md](DESIGN.en.md)）をご参照ください。
 
----
+<br/>
+<br/>
 
 ## インストール手順
 
-### 動作要件
+### 1. 動作要件
 インストール前に必ず確認してください。
 
 - OpenWrt **`25.12`以上**が必須です。（`fw4` / `nftables`、`ucode`、`apk`を利用しているため）
@@ -58,7 +64,7 @@ apk add kmod-ip6-tunnel kmod-nft-nat ucode ucode-mod-fs ucode-mod-ubus ucode-mod
 
 動作要件を確認後、以下の3つからインストール方法を選んでください。
 
-### インストール方法A: 署名済みAPKリポジトリから導入（推奨）
+### 2a. インストール方法A: 署名済みAPKリポジトリから導入（推奨）
 
 署名用公開鍵とカスタムフィードを登録し、`apk`コマンド（またはLuCIのSystem → Software）から`map-e-jp`を直接インストール・更新できます。  
 
@@ -73,7 +79,7 @@ apk add map-e-jp
 
 以降のアップデートは `apk update && apk upgrade` で適用できます。
 
-### インストール方法B: GitHub Releasesから署名済みAPKを直接ダウンロードして導入
+### 2b. インストール方法B: GitHub Releasesから署名済みAPKを直接ダウンロードして導入
 
 [Releases](https://github.com/guest72348989/map-e-jp/releases)ページから署名済み`.apk`と公開鍵（`map-e-jp.pem`）をダウンロードしてインストールします。
 
@@ -82,7 +88,7 @@ wget -O /etc/apk/keys/map-e-jp.pem https://github.com/guest72348989/map-e-jp/rel
 apk add /tmp/map-e-jp-*.apk
 ```
 
-### インストール方法方法C: ソースからのビルド、またはファイル直接配置（`sysupgrade` 後も保持）
+### 2c. インストール方法方法C: ソースからのビルド、またはファイル直接配置（`sysupgrade` 後も保持）
 
 ローカルでビルドする場合は、`package/map-e-jp`をOpenWrt SDKまたはビルドツリーの`package/`配下へコピーし、`Network -> map-e-jp`を選択してビルド後、生成された `map-e-jp-*.apk`を`apk add --allow-untrusted`でインストールしてください。
 
@@ -112,7 +118,11 @@ chmod +x /lib/netifd/proto/map_e_jp.sh \
 /usr/share/nftables.d/table-post/50-map-e-jp.nft
 ```
 
----
+### 3. インターフェースの設定
+以下の例を確認しながら設定してください。
+
+<br/>
+<br/>
 
 ## 必要な設定と記入例
 
@@ -148,7 +158,7 @@ config dhcp 'lan'
 
 *（10ギガプランやひかり電話契約プランなど **DHCPv6-PD `/56`** が利用できる回線では、`lan` は `relay` ではなく通常の `server` モードのままで問題ありません。）*
 
-### 2. MAP-E インターフェース - 手動モードの場合
+### 2a. MAP-E インターフェース - 手動モードの場合
 `wan6`に割り当てられたIPv6アドレスをネット上の計算ツールなどにコピペし、必要な設定値を計算し、以下の数値を書き換えてください。
 
 ```uci
@@ -174,7 +184,7 @@ config interface 'wan6mape'
 ```
 `/etc/config/firewall` で `wan6mape`（および `wan6`）を `wan` ゾーンに追加してください。
 
-### 3. MAP-E インターフェース — 自動モード
+### 2b. MAP-E インターフェース — 自動モード
 
 **JPIX / v6プラス形式（`api_format 'jpix'` または `'auto'`）:**
 
@@ -213,7 +223,8 @@ config interface 'wan6mape'
 
 `/etc/config/firewall` で `wan6mape`（および `wan6`）を `wan` ゾーンに追加してください。
 
----
+<br/>
+<br/>
 
 ## CLI 操作とトラブルシューティング
 
@@ -232,15 +243,11 @@ nft list chain inet fw4 srcnat
 * **MediaTek Filogicと`flow_offloading`:** `fw4`のソフトウェア／ハードウェア・フローオフロード（`flow_offloading` / `flow_offloading_hw`）を有効化した環境でIPv4トンネル通信の停止やルーティング問題が発生する場合、フローオフロードを無効化して`nf_flow_table`が`ipip6`のカプセル化をバイパスしていないかを確認してください。
 * **RTC非搭載ルーターでのコールドブート:** `tls_verify '1'`が有効で、起動直後にIPv6経由のNTP時刻同期がまだ完了していない場合、`fetch.uc`はキャッシュ済みのルールファイルを参照し、時刻同期後のみ最新ルールを取得します。`/etc/config/system`のNTPサーバーはIPv6で到達可能なもの（`2.openwrt.pool.ntp.org`や`ntp.nict.jp`など）を指定してください。
 
----
-
 ## テストの実行
 
 ```sh
 ./tests/run_tests.sh
 ```
-
----
 
 ## 謝辞
 
