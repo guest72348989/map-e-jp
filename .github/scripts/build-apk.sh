@@ -22,8 +22,8 @@ if [ -f ./setup.sh ] && [ ! -d ./scripts ]; then
 	./setup.sh
 fi
 
-APK_BIN="./staging_dir/host/bin/apk"
-OPENSSL_BIN="./staging_dir/host/bin/openssl"
+APK_BIN="/builder/staging_dir/host/bin/apk"
+OPENSSL_BIN="/builder/staging_dir/host/bin/openssl"
 [ -x "$OPENSSL_BIN" ] || OPENSSL_BIN="openssl"
 
 TMP_KEY_DIR="$(mktemp -d)"
@@ -65,7 +65,7 @@ else
 	sed -i 's/^# CONFIG_PACKAGE_map-e-jp is not set/CONFIG_PACKAGE_map-e-jp=m/' .config
 	make defconfig
 fi
-make package/map-e-jp/compile V=s
+make -j"$(nproc)" package/map-e-jp/compile V=s
 
 APK_PATH="$(find /builder/bin/packages -type f -name 'map-e-jp-*.apk' | head -n 1)"
 if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
@@ -83,6 +83,7 @@ cp "$APK_PATH" "$OUT_DIR/$APK_NAME"
 
 echo "=== 3. Sign standalone .apk with apk adbsign ==="
 "$APK_BIN" adbsign \
+	--allow-untrusted \
 	--reset-signatures \
 	--sign-key "$TMP_KEY_DIR/private-key.pem" \
 	"$OUT_DIR/$APK_NAME"
